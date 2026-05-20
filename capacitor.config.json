@@ -1,0 +1,6 @@
+{
+  "appId": "com.vml.puzzle",
+  "appName": "VML Puzzle",
+  "webDir": "./",
+  "bundledWebRuntime": false
+}

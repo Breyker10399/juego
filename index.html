@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Rompecabezas de Personajes — Prototipo</title>
+  <style>
+    :root{--accent:#7dd3fc}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Arial,sans-serif;background:linear-gradient(180deg,#071028 0%, #0b1220 100%);color:#e6eef8}
+    .app{max-width:980px;margin:24px auto;padding:18px;background:rgba(255,255,255,0.02);border-radius:12px}
+    header{display:flex;align-items:center;justify-content:space-between}
+    h1{font-size:20px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button, select{background:transparent;border:1px solid rgba(255,255,255,0.08);color:inherit;padding:8px 12px;border-radius:8px;cursor:pointer}
+    .hud{display:flex;gap:12px;align-items:center;margin-top:10px}
+    .hud span{background:rgba(255,255,255,0.02);padding:6px 10px;border-radius:8px}
+    main{display:flex;gap:18px;margin-top:12px}
+    .board{flex:1;min-height:420px;padding:12px;border-radius:10px;display:grid;grid-template-columns:1fr 260px;gap:12px}
+    .puzzle-area{padding:12px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+    .pieces-area{width:240px;min-height:360px;background:#071122;border-radius:8px;padding:10px;overflow:auto}
+    .pieces{display:flex;flex-wrap:wrap;gap:8px}
+    .piece{touch-action:none;border-radius:6px;background:#07172a;transition:transform .18s ease,opacity .18s ease}
+    .piece.placed{transform:scale(1.03);opacity:0.95}
+    .slot.flash{box-shadow:0 0 0 3px rgba(125,211,252,0.18);transition:box-shadow .28s ease}
+    .shake{animation:shake .36s}
+    @keyframes shake{0%{transform:translateX(0)}25%{transform:translateX(-6px)}50%{transform:translateX(6px)}75%{transform:translateX(-4px)}100%{transform:translateX(0)}}
+    .grid{position:relative;width:320px;height:320px;background:linear-gradient(180deg,#071c2a,#052036);display:grid;grid-template-columns:repeat(var(--cols),1fr);grid-template-rows:repeat(var(--rows),1fr);gap:2px;padding:6px;border-radius:8px}
+    .slot{background:rgba(255,255,255,0.02);display:flex;align-items:center;justify-content:center}
+    .message{margin-top:12px;padding:10px;border-radius:8px;background:rgba(125,211,252,0.06);color:var(--accent);display:inline-block}
+    .level-controls{margin-top:10px;display:flex;gap:8px}
+    footer{margin-top:14px;font-size:13px;color:#9fb7d6}
+    @media (max-width:800px){.board{grid-template-columns:1fr;}.pieces-area{width:100%}}
+  </style>
+  <link rel="stylesheet" href="css/history.css">
+  <script src="www/js/iap.js"></script>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div>
+        <h1>Rompecabezas de Personajes — Prototipo</h1>
+        <div class="hud">
+          <span id="levelDisplay">Nivel: 1</span>
+          <span id="scoreDisplay">Puntos: 0</span>
+          <span id="movesDisplay">Mov: 0</span>
+          <span id="timerDisplay">Tiempo: 0s</span>
+          <span id="hintsDisplay">Pistas: 0</span>
+        </div>
+      </div>
+      <div class="controls">
+        <label for="difficulty">Dificultad</label>
+        <select id="difficulty"><option value="2">2x2</option><option value="3">3x3</option><option value="4">4x4</option></select>
+        <button id="shuffleBtn">Mezclar</button>
+        <button id="newBtn">Nuevo personaje</button>
+        <button id="useHintBtn">Usar pista</button>
+        <button id="buyHintBtn">Comprar pistas</button>
+        <button id="historyBtn">Historial</button>
+      </div>
+    </header>
+    <main>
+      <div class="board">
+        <div class="puzzle-area">
+          <div>
+            <div id="gridWrap">
+              <div id="grid" class="grid" style="--rows:3;--cols:3"></div>
+            </div>
+            <div class="message" id="message" style="display:none"></div>
+            <div class="level-controls">
+              <button id="nextBtn" style="display:none">Siguiente nivel</button>
+              <button id="restartBtn" style="display:none">Reiniciar nivel</button>
+            </div>
+          </div>
+        </div>
+        <aside class="pieces-area">
+          <h3>Piezas</h3>
+          <div class="pieces" id="pieces"></div>
+        </aside>
+      </div>
+    </main>
+    <footer>Prototipo: usa personajes genéricos. Evita imágenes con copyright.</footer>
+  </div>
+
+  <script>
+    // Variables de juego y estado
+    const gridEl = document.getElementById('grid');
+    const piecesEl = document.getElementById('pieces');
+    const difficulty = document.getElementById('difficulty');
+    const shuffleBtn = document.getElementById('shuffleBtn');
+    const newBtn = document.getElementById('newBtn');
+    const messageEl = document.getElementById('message');
+    const levelDisplay = document.getElementById('levelDisplay');
+    const scoreDisplay = document.getElementById('scoreDisplay');
+    const movesDisplay = document.getElementById('movesDisplay');
+    const timerDisplay = document.getElementById('timerDisplay');
+    const nextBtn = document.getElementById('nextBtn');
+    const restartBtn = document.getElementById('restartBtn');
+
+    let currentLevel = parseInt(localStorage.getItem('vml_level')||'1',10);
+    let totalScore = parseInt(localStorage.getItem('vml_score')||'0',10);
+    let hintCount = parseInt(localStorage.getItem('vml_hints')||'3',10);
+    let purchaseHistory = JSON.parse(localStorage.getItem('vml_purchase_history')||'[]');
+    let rows=3, cols=3, pieceSize=0;
+    let pieces=[]; // {canvas, r, c, placed}
+    let moves=0; let timeStart=0; let timerInterval=null;
+
+    // Dibuja personaje genérico en un canvas fuente
+    function drawCharacter(ctx, size){
+      ctx.clearRect(0,0,size,size);
+      ctx.fillStyle='#0a1622';ctx.fillRect(0,0,size,size);
+      ctx.fillStyle='#e8c07a';ctx.beginPath();ctx.arc(size/2,size/2,size*0.42,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#2b2b2b';ctx.beginPath();ctx.ellipse(size*0.5,size*0.25,size*0.38,size*0.28,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#111';ctx.beginPath();ctx.arc(size*0.37,size*0.45,size*0.05,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(size*0.63,size*0.45,size*0.05,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle='#6b2b1f';ctx.lineWidth=3;ctx.beginPath();ctx.arc(size*0.5,size*0.62,size*0.18,0,Math.PI);ctx.stroke();
+      ctx.fillStyle='#5eead4';ctx.fillRect(0,size*0.72,size,size*0.28);
+    }
+
+    function createSourceCanvas(size){
+      const c=document.createElement('canvas');c.width=c.height=size;const ctx=c.getContext('2d');drawCharacter(ctx,size);return c;
+    }
+
+    function levelToGrid(level){
+      // Level 1 -> 2x2, 2 -> 3x3, 3+ -> 4x4
+      const cols = Math.min(2 + (level-1), 4);
+      return {rows:cols, cols};
+    }
+
+    function updateHUD(){
+      levelDisplay.textContent = 'Nivel: '+currentLevel;
+      scoreDisplay.textContent = 'Puntos: '+totalScore;
+      movesDisplay.textContent = 'Mov: '+moves;
+      document.getElementById('hintsDisplay').textContent = 'Pistas: '+hintCount;
+    }
+
+    function addPurchaseRecord(productId, source){
+      const rec = {productId, source, ts: new Date().toISOString()};
+      purchaseHistory.unshift(rec);
+      if(purchaseHistory.length>50) purchaseHistory.pop();
+      localStorage.setItem('vml_purchase_history', JSON.stringify(purchaseHistory));
+    }
+
+    // --- UI: Historial de compras ---
+    const historyBtn = document.getElementById('historyBtn');
+    function renderPurchaseHistory(){
+      const container = document.getElementById('purchaseHistoryList');
+      if(!container) return;
+      container.innerHTML = '';
+      if(!purchaseHistory || purchaseHistory.length===0){ container.innerHTML = '<div class="ph-empty">No hay compras registradas.</div>'; return; }
+      purchaseHistory.forEach(rec=>{
+        const row = document.createElement('div'); row.className='ph-row';
+        row.innerHTML = `<div class="ph-product">${rec.productId}</div><div class="ph-source">${rec.source}</div><div class="ph-ts">${new Date(rec.ts).toLocaleString()}</div>`;
+        container.appendChild(row);
+      });
+    }
+
+    function openHistory(){
+      const modal = document.getElementById('purchaseHistoryModal'); if(!modal) return;
+      renderPurchaseHistory(); modal.setAttribute('aria-hidden','false');
+    }
+
+    function closeHistory(){
+      const modal = document.getElementById('purchaseHistoryModal'); if(!modal) return; modal.setAttribute('aria-hidden','true');
+    }
+
+    function clearHistory(){ if(confirm('Borrar historial de compras?')){ purchaseHistory=[]; localStorage.removeItem('vml_purchase_history'); renderPurchaseHistory(); }}
+
+    function exportHistory(){
+      if(!purchaseHistory || purchaseHistory.length===0){ alert('No hay historial para exportar.'); return; }
+      const data = JSON.stringify(purchaseHistory, null, 2);
+      const blob = new Blob([data], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const ts = new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
+      a.href = url; a.download = `purchase-history-${ts}.json`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
+    historyBtn.addEventListener('click', openHistory);
+
+    function startLevel(level){
+      currentLevel = Math.max(1, level);
+      localStorage.setItem('vml_level',currentLevel);
+      const g = levelToGrid(currentLevel);
+      difficulty.value = g.cols;
+      buildPuzzle();
+      moves = 0; updateHUD();
+      // timer
+      if(timerInterval) clearInterval(timerInterval);
+      timeStart = Date.now();
+      timerInterval = setInterval(()=>{const s=Math.floor((Date.now()-timeStart)/1000);timerDisplay.textContent='Tiempo: '+s+'s';},250);
+      messageEl.style.display='none'; nextBtn.style.display='none'; restartBtn.style.display='none';
+    }
+
+    function buildPuzzle(){
+      piecesEl.innerHTML='';gridEl.innerHTML='';pieces=[];messageEl.style.display='none';
+      rows=cols=parseInt(difficulty.value,10);
+      gridEl.style.setProperty('--rows',rows);gridEl.style.setProperty('--cols',cols);
+      const SIZE=320; pieceSize=Math.floor((SIZE - (cols-1)*2 - 12) / cols);
+      gridEl.style.width = SIZE+'px';gridEl.style.height = SIZE+'px';
+      const src=createSourceCanvas(SIZE);
+      for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){const slot=document.createElement('div');slot.className='slot';slot.style.width=pieceSize+'px';slot.style.height=pieceSize+'px';slot.dataset.r=r;slot.dataset.c=c;slot.dataset.occupied='false';gridEl.appendChild(slot);}      
+      let id=0; for(let r=0;r<rows;r++){for(let c=0;c<cols;c++){const pc=document.createElement('canvas');pc.width=pieceSize;pc.height=pieceSize;pc.className='piece';pc.style.width=pieceSize+'px';pc.style.height=pieceSize+'px';const ctx=pc.getContext('2d');ctx.drawImage(src, c*pieceSize, r*pieceSize, pieceSize, pieceSize, 0, 0, pieceSize, pieceSize);const pieceObj={id:id++,canvas:pc,r,c,placed:false};pieces.push(pieceObj);}}
+      shuffleArray(pieces);
+      pieces.forEach(p=>{const wrapper=document.createElement('div');wrapper.style.width=pieceSize+'px';wrapper.style.height=pieceSize+'px';wrapper.appendChild(p.canvas);piecesEl.appendChild(wrapper);p.canvas.draggable=false;enableDrag(p);});
+    }
+
+    function enableDrag(p){
+      const el = p.canvas;
+      let offsetX = 0, offsetY = 0;
+      el.style.position = 'relative'; el.style.zIndex = 1;
+
+      function onPointerDown(e){
+        e.preventDefault();
+        try{ el.setPointerCapture(e.pointerId); } catch(err){}
+        const rect = el.getBoundingClientRect();
+        offsetX = e.clientX - rect.left; offsetY = e.clientY - rect.top;
+        el.style.position = 'fixed';
+        el.style.left = (e.clientX - offsetX) + 'px';
+        el.style.top = (e.clientY - offsetY) + 'px';
+        el.style.zIndex = 1000;
+        document.addEventListener('pointermove', onPointerMove);
+        document.addEventListener('pointerup', onPointerUp);
+      }
+
+      function onPointerMove(e){
+        el.style.left = (e.clientX - offsetX) + 'px';
+        el.style.top = (e.clientY - offsetY) + 'px';
+      }
+
+      function onPointerUp(e){
+        document.removeEventListener('pointermove', onPointerMove);
+        document.removeEventListener('pointerup', onPointerUp);
+        try{ el.releasePointerCapture(e.pointerId); } catch(err){}
+        const slots = [...gridEl.querySelectorAll('.slot')];
+        let nearest = null, minDist = Infinity;
+        const pc = el.getBoundingClientRect();
+        const cx = pc.left + pc.width/2, cy = pc.top + pc.height/2;
+        slots.forEach(s=>{
+          const sr = s.getBoundingClientRect();
+          const scx = sr.left + sr.width/2, scy = sr.top + sr.height/2;
+          const d = Math.hypot(scx - cx, scy - cy);
+          if(d < minDist){ minDist = d; nearest = s; }
+        });
+
+        if(nearest && minDist < 80 && nearest.dataset.occupied === 'false'){
+          nearest.dataset.occupied = 'true';
+          el.style.position = 'static'; el.style.zIndex = 1; nearest.appendChild(el);
+          if(!p.placed){ p.placed = true; moves++; movesDisplay.textContent = 'Mov: ' + moves; }
+          el.classList.add('placed');
+          nearest.classList.add('flash'); setTimeout(()=>nearest.classList.remove('flash'),400);
+          playSfx('place');
+          checkFinish();
+        } else {
+          el.classList.add('shake'); setTimeout(()=>el.classList.remove('shake'),360);
+          playSfx('wrong');
+          el.style.position = 'relative'; el.style.zIndex = 1; piecesEl.appendChild(el.parentElement);
+        }
+      }
+
+      el.addEventListener('pointerdown', onPointerDown);
+    }
+
+    function checkFinish(){
+      const allPlaced = pieces.every(p=>p.placed);
+      if(allPlaced){
+        // detener timer
+        if(timerInterval) clearInterval(timerInterval);
+        const timeTaken = Math.max(1, Math.floor((Date.now()-timeStart)/1000));
+        const points = Math.max(Math.round(100 + currentLevel*20 - timeTaken*3 - moves*2), 10);
+        totalScore += points; localStorage.setItem('vml_score', totalScore);
+        messageEl.style.display='inline-block';messageEl.textContent = '¡Completado! +'+points+' pts — Tiempo: '+timeTaken+'s Mov: '+moves;
+        scoreDisplay.textContent = 'Puntos: '+totalScore;
+        nextBtn.style.display='inline-block'; restartBtn.style.display='inline-block';
+        playSfx('complete');
+      }
+    }
+
+    // --- Pistas / IAP simulado ---
+    const useHintBtn = document.getElementById('useHintBtn');
+    const buyHintBtn = document.getElementById('buyHintBtn');
+
+    function useHint(){
+      if(hintCount<=0){
+        if(confirm('No tienes pistas. ¿Quieres comprar 3 pistas por compra simulada?')){buyHints();}
+        return;
+      }
+      // encontrar la primera pieza no colocada
+      const target = pieces.find(p=>!p.placed);
+      if(!target) return;
+      // buscar slot objetivo
+      const slot = gridEl.querySelector(`.slot[data-r="${target.r}"][data-c="${target.c}"]`);
+      if(slot && slot.dataset.occupied==='false'){
+        // mover pieza al slot
+        const wrapper = target.canvas.parentElement;
+        slot.appendChild(target.canvas);
+        slot.dataset.occupied='true';
+        target.placed = true;
+        // remover wrapper si está vacío
+        if(wrapper && wrapper.parentElement===piecesEl && wrapper.children.length===0) wrapper.remove();
+        hintCount--;
+        localStorage.setItem('vml_hints', hintCount);
+        updateHUD();
+        checkFinish();
+      }
+    }
+
+    async function buyHints(){
+      // intentar IAP nativo si está disponible
+      if(window.IAP && typeof window.IAP.buyHints === 'function'){
+        try{
+          buyHintBtn.disabled = true; buyHintBtn.textContent='Comprando...';
+          const res = await window.IAP.buyHints();
+          if(res && res.simulated){
+            hintCount += res.quantity; localStorage.setItem('vml_hints', hintCount); updateHUD();
+            addPurchaseRecord('vml.hints.3','simulated');
+            alert('Compra simulada OK. Se añadieron '+res.quantity+' pistas.');
+              playSfx('buy');
+          } else if(res && res.native){
+            // producto consumido en callback del plugin; conceder pistas localmente
+            hintCount += 3; localStorage.setItem('vml_hints', hintCount); updateHUD();
+            addPurchaseRecord('vml.hints.3','native');
+            alert('Compra nativa completada. Se añadieron 3 pistas.');
+            playSfx('buy');
+          }
+        }catch(err){
+          console.warn('Compra IAP falló', err); alert('Compra fallida: '+(err && err.message));
+        }finally{buyHintBtn.disabled=false; buyHintBtn.textContent='Comprar pistas';}
+      } else {
+        // fallback: flujo simulado
+        if(!confirm('No hay IAP nativa. Simular compra: comprar 3 pistas?')) return;
+        buyHintBtn.disabled = true; buyHintBtn.textContent='Comprando...';
+        setTimeout(()=>{hintCount += 3; localStorage.setItem('vml_hints', hintCount); updateHUD();addPurchaseRecord('vml.hints.3','simulated');alert('Compra simulada OK. Se añadieron 3 pistas.');buyHintBtn.disabled=false;buyHintBtn.textContent='Comprar pistas';},1000);
+        setTimeout(()=>playSfx('buy'),1100);
+      }
+    }
+
+    useHintBtn.addEventListener('click', useHint);
+    buyHintBtn.addEventListener('click', buyHints);
+
+    // --- Listeners para compras nativas (Capacitor) ---
+    function setupNativePurchaseListeners(){
+      try{
+        const billing = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BillingPlugin;
+        if(billing && typeof billing.addListener === 'function'){
+          billing.addListener('purchaseCompleted', (ev)=>{
+            // conceder pistas (consumible de ejemplo 3)
+            hintCount += 3; localStorage.setItem('vml_hints', hintCount); updateHUD();
+            addPurchaseRecord(ev && ev.productId?ev.productId:'vml.hints.3','native');
+            alert('Compra completada: se añadieron 3 pistas');
+          });
+          billing.addListener('purchaseFailed', (ev)=>{
+            console.warn('purchaseFailed', ev);
+            alert('Compra fallida: '+(ev && ev.msg?ev.msg:JSON.stringify(ev)));
+          });
+        }
+      }catch(err){console.warn('setupNativePurchaseListeners error', err)}
+    }
+    window.addEventListener('load', setupNativePurchaseListeners);
+
+    // conectar botones del modal historial
+    document.addEventListener('DOMContentLoaded', ()=>{
+      const closeBtn = document.getElementById('closeHistoryBtn'); if(closeBtn) closeBtn.addEventListener('click', closeHistory);
+      const clearBtn = document.getElementById('clearHistoryBtn'); if(clearBtn) clearBtn.addEventListener('click', ()=>{ clearHistory(); });
+      const exportBtn = document.getElementById('exportHistoryBtn'); if(exportBtn) exportBtn.addEventListener('click', exportHistory);
+      const importBtn = document.getElementById('importHistoryBtn'); if(importBtn) importBtn.addEventListener('click', ()=>{ const inp=document.getElementById('importFileInput'); if(inp) inp.click(); });
+      const importInput = document.getElementById('importFileInput'); if(importInput) importInput.addEventListener('change', (ev)=>{ const f = ev.target.files && ev.target.files[0]; if(f) importHistoryFile(f); });
+    });
+
+    function importHistoryFile(file){
+      const reader = new FileReader();
+      reader.onload = function(){
+        try{
+          const data = JSON.parse(reader.result);
+          if(!Array.isArray(data)){ alert('JSON inválido: se esperaba un arreglo de registros'); return; }
+          // deduplicar por productId + ts
+          const existing = new Set(purchaseHistory.map(r=>r.productId+'|'+r.ts));
+          let added = 0;
+          data.forEach(r=>{
+            if(r && r.productId && r.ts){
+              const key = r.productId+'|'+r.ts;
+              if(!existing.has(key)){
+                purchaseHistory.unshift(r); existing.add(key); added++;
+              }
+            }
+          });
+          if(purchaseHistory.length>50) purchaseHistory = purchaseHistory.slice(0,50);
+          localStorage.setItem('vml_purchase_history', JSON.stringify(purchaseHistory));
+          renderPurchaseHistory(); alert('Importación completada. Registros añadidos: '+added);
+        }catch(err){ alert('Error leyendo JSON: '+err.message); }
+      };
+      reader.onerror = function(){ alert('Error leyendo archivo.'); };
+      reader.readAsText(file);
+    }
+
+    function shuffleArray(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} }
+
+    // Small SFX generator (WebAudio) for feedback
+    let _sAudioCtx = null;
+    function sfxInit(){ if(!_sAudioCtx){ try{ _sAudioCtx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){ _sAudioCtx = null; } } }
+    function playSfx(kind){ sfxInit(); if(!_sAudioCtx) return; const o = _sAudioCtx.createOscillator(); const g = _sAudioCtx.createGain(); o.connect(g); g.connect(_sAudioCtx.destination); if(kind==='place'){ o.frequency.value=880; g.gain.value=0.05; o.start(); g.gain.exponentialRampToValueAtTime(0.0001, _sAudioCtx.currentTime+0.12); setTimeout(()=>o.stop(),140);} else if(kind==='wrong'){ o.frequency.value=220; g.gain.value=0.06; o.start(); g.gain.exponentialRampToValueAtTime(0.0001, _sAudioCtx.currentTime+0.18); setTimeout(()=>o.stop(),200);} else if(kind==='complete'){ const seq=[880,660,990]; let t=0; seq.forEach((f,i)=>{ const o2=_sAudioCtx.createOscillator(); const g2=_sAudioCtx.createGain(); o2.connect(g2); g2.connect(_sAudioCtx.destination); o2.frequency.value=f; g2.gain.value=0.06; o2.start(_sAudioCtx.currentTime+t); g2.gain.exponentialRampToValueAtTime(0.0001, _sAudioCtx.currentTime+t+0.16); o2.stop(_sAudioCtx.currentTime+t+0.18); t+=0.12; }); } else if(kind==='buy'){ o.frequency.value=1320; g.gain.value=0.04; o.start(); g.gain.exponentialRampToValueAtTime(0.0001, _sAudioCtx.currentTime+0.24); setTimeout(()=>o.stop(),260);} }
+
+    // eventos UI
+    shuffleBtn.addEventListener('click',()=>{startLevel(currentLevel);});
+    newBtn.addEventListener('click',()=>{startLevel(1);totalScore=0;localStorage.setItem('vml_score',0);scoreDisplay.textContent='Puntos: 0';});
+    difficulty.addEventListener('change',()=>{buildPuzzle();});
+    nextBtn.addEventListener('click',()=>{startLevel(currentLevel+1);});
+    restartBtn.addEventListener('click',()=>{startLevel(currentLevel);});
+
+    // inicio
+    updateHUD(); startLevel(currentLevel);
+  </script>
+  <!-- Historial modal -->
+  <div id="purchaseHistoryModal" class="ph-modal" aria-hidden="true">
+    <div class="ph-dialog">
+      <div class="ph-header">
+        <strong>Historial de compras</strong>
+        <div class="ph-actions"><button id="clearHistoryBtn">Borrar</button><button id="importHistoryBtn">Importar</button><button id="exportHistoryBtn">Exportar</button><button id="closeHistoryBtn">Cerrar</button></div>
+      </div>
+      <div id="purchaseHistoryList" class="ph-list"></div>
+    </div>
+  </div>
+  <input type="file" id="importFileInput" accept="application/json" style="display:none">
+</body>
+</html>

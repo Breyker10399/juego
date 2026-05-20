@@ -1,0 +1,9 @@
+{
+  "name": "vml-puzzle",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "npx http-server -c-1 . -p 8000",
+    "build": "echo 'No build step for prototype'"
+  }
+}

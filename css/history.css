@@ -1,0 +1,12 @@
+/* Styles for purchase history modal */
+#purchaseHistoryModal.ph-modal{display:none;position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.7);z-index:2000}
+#purchaseHistoryModal.ph-modal[aria-hidden="false"]{display:flex}
+#purchaseHistoryModal .ph-dialog{background:#071122;color:#e6eef8;padding:16px;border-radius:10px;max-width:720px;width:92%;max-height:80vh;overflow:auto}
+.ph-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.ph-actions button{margin-left:8px}
+.ph-list{display:block;gap:8px}
+.ph-row{display:flex;justify-content:space-between;padding:8px;border-bottom:1px solid rgba(255,255,255,0.03);font-size:13px}
+.ph-product{font-weight:600}
+.ph-ts{color:#9fb7d6;font-size:12px}
+.ph-empty{padding:12px;color:#9fb7d6}
+@media (max-width:600px){#purchaseHistoryModal .ph-dialog{padding:12px;font-size:14px}}
